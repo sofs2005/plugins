@@ -23,11 +23,11 @@ Keep Magpie's Middleware feature enabled. Magpie manages the plugin runtime.
 1. Open the **dao** page in Magpie. Enter your QianDao Base URL and concurrency limit, then save. The manual model field is optional.
 2. Open the **dao** provider and sign in with **dao API Key**.
 3. In the **dao** provider editor, click **Fetch models** (or **Fetch models again**), select the models you want, and save.
-4. Enable Fast with the model picker's lightning button. Codex does not need its own Fast control.
+4. In **dao → Model settings**, choose **Standard speed**, **Fast**, or **Ultrafast** for the model. Click **Done**, then **Save** in the provider editor. The saved speed applies to agents without their own speed override. Magpie's agent picker can also set a separate speed for a single agent.
 
 A bare origin receives the `/v1` suffix automatically. An explicit path prefix is preserved. The address is editable; new requests use the saved address while requests already in progress keep their original destination.
 
-The default shared concurrency limit is **5**, across conversations, models, and accounts. Saving a new limit takes effect without restarting the plugin host. Lowering the limit lets existing requests finish and queues new ones until capacity is available.
+The default shared concurrency limit is **5**, across conversations, models, and accounts. When a slot opens, the plugin wakes the next queued request in the same host. It checks the shared limit and cooldown again before sending, including while two hosts overlap during a reload. Saving a new limit takes effect without restarting the plugin host. Lowering the limit lets existing requests finish and queues new ones until capacity is available.
 
 The native **Fetch models** button reads QianDao's current `/v1/models` list using the saved API key. dao supplies candidates; your selections stay in Magpie's provider editor. Magpie may also request the list when signing in or starting its plugin host. dao does not poll for models. The provider ID remains `qiandao-gateway`.
 
@@ -49,6 +49,8 @@ The plugin buffers a complete upstream response before delivering it. Temporary 
 
 Completed Responses with no answer, refusal, or usable output are recovered inside the same budget. This includes empty output, reasoning-only output, and commentary without a tool call. Valid final answers and explicit incomplete responses retain their meaning. [Recovery policy](docs/recovery-policy.md) documents the full decision flow and host boundaries.
 
+A lone `[DONE]`, a failed stream and truncated JSON are not successful chat replies. Numeric error codes inside an HTTP 200 response also count: `429` uses the rate-limit delay and `503` uses the service-error delay. Input-token counts and compacted context do not need to contain a chat answer.
+
 On its native Codex route, dao forwards QianDao's tool events without rewriting them. Tool discovery, free-form patches and namespaced calls keep their original formats. If Magpie takes over web search and offers it as a function, dao sends the request Magpie prepared and lets Magpie translate the reply. A streamed batch with a missing client tool call is recovered before any of its calls are delivered.
 
 For Codex V2 subagents, dao offers `spawn_agent`, `send_message` and `followup_task` upstream as plain functions. Magpie maps them back to Codex's collaboration tools, with the message readable by the recipient. Existing sealed tasks cannot be reopened: start a new task after updating. The plugin does not decrypt stored messages or change other providers or Codex settings.
@@ -67,13 +69,17 @@ Magpie calls belonging to the same client request share one attempt budget and f
 
 Explicit terminal errors retain their meaning. A `response.failed` event with `context_length_exceeded` reaches the client so Codex can compact its context; authentication failures are not retried as temporary outages.
 
-The plugin preserves the selected model, reasoning effort, cache-related fields, client identity headers, and the request's service tier. Enabling Fast in Magpie sends `service_tier: "priority"`, even when Codex supplies no tier. Retries keep that choice. An explicit rejection of Fast is not silently retried as Standard.
+The plugin preserves the selected model, reasoning effort, cache-related fields, client identity headers, and the request's service tier. Fast sends `service_tier: "priority"`. Ultrafast sends `service_tier: "ultrafast"` on GPT-6 Astra, GPT-6.1 Sol, GPT-6.2 Astra and GPT-6.2 Sol, including dated snapshots. Manual and cached entries for these models use the same controls. Standard speed clears the model's default tier. Retries keep the selected tier, and an explicit speed rejection reaches the client.
 
 ## Settings and storage
 
-Magpie stores the API key. dao stores settings, scheduling metadata, manually added model IDs, and the last successful model list per account under `qiandao-gateway/` in Magpie's data directory. These files contain neither conversation bodies nor API keys. Model caches are scoped to the configured Base URL. The settings page shows active requests, queued requests, cooldown, and the current host's latest 20 results.
+Magpie stores the API key. dao stores settings, scheduling metadata, manually added model IDs, and the last successful model list per account under `qiandao-gateway/` in Magpie's data directory. These files contain neither conversation bodies nor API keys. Model caches are scoped to the configured Base URL.
+
+The dashboard follows Magpie's colors, fonts and light or dark theme. Switching away from dao in the sidebar or hiding the window pauses polling. Returning to the page starts a fresh status request immediately and ignores older replies. Both tabs show occupied concurrency slots against the saved limit, queued requests, shared cooldown and the upstream error rate. A dash means there are no attempts to measure yet. 0% means attempts were recorded and none failed. The connection indicator shows whether the local settings service is reachable. **连接与状态** holds the connection settings, optional manual models and the current host's latest 20 results.
 
 The **报错记录** tab shows each failure's local date and time, original numeric status or error code, attempt number and a plain-language explanation. It has category filters and lists 20 errors per page. The page shows the retry schedule, remaining shared cooldown, and each failure's earliest retry wait or observed wait if the next attempt has been recorded. The observed wait includes queueing. Older rows without a recorded wait display **未记录**. A later success in the same request marks the earlier failure as recovered. The percentage is based on the most recent 100 recorded upstream attempts, not on conversations or final request failures. The log survives host reloads and excludes client cancellations.
+
+Redirects and explicitly incomplete answers are not recoveries. If a scheduled retry never starts, the row keeps its original wait and shows **实际未重试**. When the settings service disconnects, both tabs mark the last snapshot as stale until a refresh succeeds. Waiting requests and page refreshes do not rewrite unchanged history.
 
 The plugin configures header forwarding and disables additional patience waiting and rate-limit rests for its own provider. Codex's default timeout and unrelated providers are left unchanged.
 
@@ -94,7 +100,7 @@ npm pack
 Pass a release archive as the final argument to test its contents:
 
 ```sh
-node tests/magpie-host.mjs /path/to/magpie /path/to/bun dao-0.1.0-rc.11.tgz
+node tests/magpie-host.mjs /path/to/magpie /path/to/bun dao-0.1.0-rc.16.tgz
 ```
 
 For comparison with the original gateway:
