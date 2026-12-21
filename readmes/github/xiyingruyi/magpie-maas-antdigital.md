@@ -20,7 +20,7 @@ OpenCode / Magpie 供应商插件：为 **AntDigital MaaS（蚂蚁数科 DTMaaS�
 - Magpie「额度」页显示 **Credits** 窗口（已用百分比、已用/总额、剩余、最早到期时间）与 **Balance** 窗口（按量付费余额）。
 - 模型列表自动从 MaaS 接口拉取并过滤非对话模型（embedding / rerank / tts / asr / 图像 / 视频等）。
 - 聊天走 OpenAI 兼容 Chat Completions（`@ai-sdk/openai-compatible`）。
-- Cookie 失效时返回 `signIn: "expired"`，在 Magpie 中提示重新登录。
+- **推理 API Key 与控制台 Cookie 解耦**：控制台网页 Cookie 约 24 小时过期后，插件先校验永久 API Key 是否仍有效；若 API Key 正常（HTTP 200），不再将整个账号标红为「已退出登录 / 需要重新登录」（返回 `signIn: "renewed"`），并在额度区保留上次缓存快照与温和提示；仅当 API Key 本身被拒（401/403）时才标为 `signIn: "expired"`。
 - 不做自动签到（该供应商没有签到功能），不做 AK/SK OpenAPI 查询。
 
 ## 安装
@@ -40,18 +40,24 @@ magpie plugin add github:xiyingruyi/magpie-maas-antdigital
 
 ## 登录
 
-插件提供两种登录方式（同一个供应商，二选一即可）。在输入 API Key 时，Magpie 也会在输入框旁提供「获取密钥 ↗」入口，用系统默认浏览器直达 `https://maas.antdigital.com/console/apiKey`。
+插件把 **API Key** 与 **控制台 Cookie** 完全解耦：Cookie 设为可选项，不填 Cookie 对话与模型列表照常（仅提示无额度读数）；填了 Cookie 后即便 24 小时过期也只影响额度查询，不会让整个账号下线。
 
-### 方式 A（推荐）：API Key + 默认浏览器登录控制台
+在输入 API Key 时，Magpie 会在输入框旁提供「获取密钥 ↗」入口，用系统默认浏览器直达 `https://maas.antdigital.com/console/apiKey`。
+
+### 方式 A：API Key 登录（Cookie 仅用于额度查询，留空照常对话）
 
 1. 到控制台 **API Key** 页面复制一把 API Key（推理用），记为 `<apiKey>`。
-2. 在 Magpie 界面登录 `Maas AntDigital`，或执行 `magpie plugin login maas-antdigital`，选择 **“API Key + 默认浏览器登录控制台（推荐）”**，按提示粘贴 `<apiKey>`。
-3. 插件会自动检测你当前系统的默认浏览器并匹配对应登录引擎：
+2. 在 Magpie 界面登录 `Maas AntDigital`，选择 **“API Key 登录（Cookie 仅用于额度查询，留空照常对话）”**，粘贴 `<apiKey>`；第二个输入框 `<cookie>` **可留空**直接登录（不查额度，永不因控制台 Cookie 过期提示重登）；如需查看积分额度，也可直接粘贴控制台完整 `Cookie` 请求头。
+
+### 方式 B：API Key + 默认浏览器登录控制台（自动获取 Cookie）
+
+如果你想在 Magpie 里查看实时积分进度条，选择 **“API Key + 默认浏览器登录控制台（自动获取 Cookie）”**，粘贴 `<apiKey>`：
+1. 插件会自动检测你当前系统的默认浏览器并匹配对应登录引擎：
    - **默认浏览器为 Chromium 系（Edge / Chrome / Chromium / Brave / Vivaldi / Opera / ego lite 及其他 Chromium 内核浏览器）**：使用你的系统默认浏览器打开临时隔离窗口前往 `https://maas.antdigital.com/console/apiKey`，登录后通过 CDP 自动读取 `antdigital.com` 域下 Cookie、校验 `tenantId` 与额度可用后自动关闭窗口并清理临时配置。
    - **默认浏览器为 Firefox 系（Firefox / Zen / LibreWolf / Waterfox，需 Firefox 124+ 内核）**：使用你的系统默认浏览器打开临时隔离窗口，登录后通过 W3C WebDriver BiDi 自动读取 Cookie、校验后自动关闭窗口并清理临时配置。
    - **默认浏览器为 macOS Safari / Safari Technology Preview / Orion**：弹出 macOS 原生 WebKit 无痕登录窗口（与 Safari 同源内核，纯内存会话，不启动 Chrome），登录后通过 `WKHTTPCookieStore` 自动读取 Cookie（含 `HttpOnly`）并自动关闭窗口。
    - **其他不支持自动隔离捕获的默认浏览器（如 Arc / Dia）**：直接调用你的系统默认浏览器打开 `https://maas.antdigital.com/console/apiKey`，在默认浏览器中登录并复制完整 `Cookie` 请求头粘贴到 Magpie 输入框完成校验。
-4. 登录后查看额度卡片：
+2. 登录后查看额度卡片：
 
 ```bash
 magpie quota
@@ -60,14 +66,7 @@ magpie quota
 - 只读 `antdigital.com` 域下 Cookie、不读账号密码；Chromium/Firefox 临时 profile 在结束后删除，macOS WebKit 使用纯内存 `nonPersistentDataStore`（零磁盘写入），绝不读取日常浏览器数据。
 - 自动捕获窗口最长等待 5 分钟；中途关窗或超时会失败，重试即可。
 
-### 方式 B（备用）：API Key + 手动粘贴 Cookie
-
-适用于没有图形界面，或已经复制好当前浏览器会话 Cookie 的场景：
-
-1. 在已登录 `https://maas.antdigital.com` 的浏览器里，打开开发者工具 → Network → 任选一个已登录后的控制台请求 → Request Headers → 复制**完整的** `Cookie` 请求头（应包含 `authorization=hmac%20…`、`ALIPAYJSESSIONID` 等多项；单独只贴 `ALIPAYJSESSIONID` 无法通过控制台校验），记为 `<cookie>`。
-2. 登录时选择 **“AntDigital MaaS (API Key + 手动粘贴 Cookie，备用)”**，按提示粘贴 `<apiKey>` 与 `<cookie>`。
-
-两种方式登录时都会先校验 API Key（请求模型列表），再校验 Cookie 并自动读取 `tenantId`；任何失败都会给出明确原因且不会回显凭据。
+手动复制 `<cookie>` 的步骤：在已登录 `https://maas.antdigital.com` 的浏览器里打开开发者工具 → Network → 任选一个已登录后的控制台请求 → Request Headers → 复制完整的 `Cookie` 请求头（应包含 `authorization=hmac%20…`、`ALIPAYJSESSIONID` 等多项；单独只贴 `ALIPAYJSESSIONID` 无法通过控制台校验）。
 
 ## 数据与隐私
 
@@ -112,7 +111,7 @@ magpie quota
 - **Firefox 自动登录提示未开启调试端口**：WebDriver BiDi `storage.getCookies` 需要 Firefox 124 及以上版本；旧版 Firefox 请升级或改用方式 B。
 - **浏览器登录窗口被关闭 / 超时（5 分钟）**：重新登录并重试，或改用“手动粘贴 Cookie”（方式 B）。
 - **浏览器登录后显示未取得有效登录态**：确认在浏览器里已登录成功并能看到控制台 API Key 页面，再重试。
-- **Cookie 过期/失效**：控制台返回 403（`errorCode: 10002`、`Forbidden`、`verifyUserSession failed`）时，额度卡片会提示登录失效（`signIn: "expired"`）。重新在默认浏览器登录 `maas.antdigital.com` 并更新登录即可。
+- **Cookie 过期/失效**：蚂蚁控制台网页 Cookie 服务端约 24 小时过期（返回 403 / `errorCode: 10002`）。此时插件会自动校验你的推理 API Key：若 API Key 仍有效（200），**不会**将账号标记为「已退出登录」，模型可继续正常调用，额度区展示上次缓存快照与续期提示；想看实时最新积分时再点「重新登录」刷新一次 Cookie 即可。只有当 API Key 本身也被拒（401/403）时，才会返回 `signIn: "expired"`。
 - **API Key 被拒**：模型列表请求返回 401/403 时会提示 API Key 被拒绝（并标记需要重新登录）。请确认粘贴的是控制台 API Key 页面生成的 Key，且没有多余空格。
 - **只贴了 ALIPAYJSESSIONID**：控制台校验需要完整 Cookie 请求头（含 `authorization=hmac%20…` 等），单独一个会话 Cookie 无效。
 - **模型列表为空**：确认 API Key 有效且网络可达 `maas-api.antdigital.com`；若接口失败，插件会保留 Magpie 里已有的原始模型列表（不覆盖）。
