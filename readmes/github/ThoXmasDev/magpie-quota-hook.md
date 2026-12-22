@@ -1,10 +1,10 @@
-# magpie-quota-hook
+# <img src="icon.svg" width="32" height="32" align="absmiddle" alt="magpie-quota-hook icon" /> magpie-quota-hook
 
 [简体中文](README.zh-CN.md)
 
-A lightweight **Magpie async gateway request hook** (`onRequest`) that gives **every agent calling Codex-sourced GPT models through Magpie** real-time awareness of your Codex 5-hour rolling quota, reset countdown, and exception-only slack/pressure labels.
+A lightweight **Magpie async gateway request hook** (`onRequest`) that gives **every agent calling Codex-sourced GPT models through Magpie** real-time awareness of your Codex 5-hour rolling quota, 7-day weekly quota, reset countdowns, and tight/ample warning labels.
 
-Whether you call `codex/gpt-6.3-astra` (or bare `gpt-6.3-astra` from Codex Desktop) through **DeepSeek Harness (DSH)**, **Claude Code**, **Antigravity**, **Hermes**, or **Codex**, this hook appends one short status line to the latest user turn when the quota changes meaningfully — keeping system prompts and upstream prefix caches untouched.
+Whether you call `codex/gpt-6.3-astra` (or bare `gpt-6.3-astra` from Codex Desktop) through **DSH**, **Claude Code**, **Antigravity**, **Hermes**, other agents, or **Codex** itself, this hook appends one short status line to the latest user turn when the quota changes meaningfully — keeping system prompts and upstream prefix caches untouched.
 
 > Looking for a standalone hook without Magpie (or for direct native Codex login only)? Use [`codex-quota-hook`](https://github.com/ThoXmasDev/codex-quota-hook) instead — it automatically yields when this plugin is enabled in Magpie.
 
@@ -18,8 +18,14 @@ Whether you call `codex/gpt-6.3-astra` (or bare `gpt-6.3-astra` from Codex Deskt
   - Single account: `Codex 5h quota remaining 68% | resets in 2h`
   - Multi-account: `Codex 5h quota remaining 99.5% (2 accounts) | next reset in 2h`
   - Partial unknown: `Codex 5h known remaining 60% (2 accounts, 1 unknown) | next reset in 2h`
+  - 7-day weekly quota (included on every fresh user turn; quiet when healthy, labeled when tight/critical or near reset with plenty left):
+    - Healthy: `... | 7d remaining 78% (next reset in 4d 20h)`
+    - Tight: `... | 7d remaining 28% (next reset in 4d 20h | tight weekly quota)`
+    - Ample: `... | 7d remaining 65% (next reset in 1d | ample weekly quota)`
 - **Large-pool softening (`>= 5` accounts)**: When 5 or more readable accounts share at least 1 full account's worth of remaining quota, `critical quota` softens to `tight quota`.
-- **Fresh user turns, cache-friendly**: Never modifies `system`, `model`, `stream`, `tools`, or `tool_choice`. Appends the status line on every new user message (so switching models or asking about quota on any turn always sees the live value) while skipping pure tool-result continuations to protect tool-chain prefix cache. Optional `throttle: true` restores session-level suppression.
+- **Fresh user turns + cache-safe tool-continuation tail append**: Never modifies `system`, `model`, `stream`, `tools`, `tool_choice`, or any earlier `user` message in history.
+  - On fresh user turns, appends the status line to the trailing `user` message every time (set `throttle: true` to suppress unchanged repeats).
+  - On pure tool-result continuations, appends a trailing `user` status note right after the latest tool output **only** when quota changes meaningfully (5% / 3% / 1% delta), a label/reset point changes, or `remindIntervalMs` (10 min) has elapsed — keeping earlier `tool_result` blocks and prefix caches intact.
 - **Privacy-first & fail-open**: Never stores emails or tokens. If Magpie's quota endpoint is unreachable or times out, the request continues unmodified.
 
 ## Install
@@ -61,7 +67,7 @@ magpie plugin options magpie-quota-hook '{"lang":"en","magpieUrl":"http://127.0.
 | `cacheTtlMs` | `20000` | In-memory quota cache TTL in milliseconds. |
 | `throttle` | `false` | Optional: suppress repeated reminders on unchanged user turns (5% / 3% / 1% delta, label/reset change, or `remindIntervalMs`). |
 | `remindIntervalMs` | `600000` | Max interval between reminders when `throttle: true` (10 min). |
-| `alwaysInject` | `false` | Inject even on pure tool-result continuations (and bypass `throttle`). |
+| `alwaysInject` | `false` | Bypass throttling and tail-append even on every pure tool-result continuation. |
 | `gatewayTimeoutMs` | `1000` | Magpie hook timeout budget (100–30000 ms). |
 
 ## Testing
