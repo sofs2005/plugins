@@ -63,8 +63,9 @@ catalogue.
 
 ## Notes
 
-- pigo sends no distinguishing `User-Agent` yet (`Go-http-client/1.1`), so
-  magpie's usage numbers can't attribute its requests to an agent.
+- pigo 0.5.41 and later send `pigo/<version>` as their `User-Agent` (the plugin
+  declares `ua: ["pigo"]`), so magpie's usage numbers name pigo. An older pigo
+  sends Go's blank `Go-http-client/1.1` and shows up as unattributed.
 - If you set `XDG_CONFIG_HOME`, magpie's `~` resolves to your home, so it writes
   `~/.config/pigo/config.toml` — keep pigo on the default location, or copy the
   connection over.
