@@ -48,8 +48,17 @@ Magpie 的 `web_fetch` 先看 **Settings → Models → Web search → Advanced 
 
 ## 安装
 
+从 GitHub：
+
 ```sh
 magpie plugin add github:CRUDClass/magpie-ego-reader
+magpie search add ego-lite
+```
+
+从 npm（[magpie-ego-reader](https://www.npmjs.com/package/magpie-ego-reader)）：
+
+```sh
+magpie plugin add npm:magpie-ego-reader
 magpie search add ego-lite
 ```
 
@@ -92,42 +101,9 @@ jq -r .pageReader ~/.config/magpie/settings.json   # 应为 magpie-ego-reader:eg
 1. 把 **Read pages with** 改回 Magpie 默认（清掉 `pageReader`）。
 2. `magpie plugin list` 找到插件名后移除（也可在 Plugins → Installed 里移除）。
 
-## 自动发布
+## 开发与发布
 
-`.github/workflows/publish.yml` 在推送 `v*` tag 时运行：先核对 tag 是否等于 `v` + `package.json` 的 version，再 `npm ci`、`npm test`，最后用 npm Trusted Publishing (OIDC) 执行 `npm publish`，不需要长期 token。
-
-首次需要把该 workflow 绑成受信任发布者（在 npmjs.com 的 Trusted Publisher，或在本机执行一次，需 2FA）：
-
-```sh
-npm trust github magpie-ego-reader --file publish.yml --repository CRUDClass/magpie-ego-reader --allow-publish --registry=https://registry.npmjs.org
-```
-
-然后推送 tag 即可：
-
-```sh
-git tag vX.Y.Z
-git push origin vX.Y.Z
-```
-
-## 插件规范符合性
-
-- 仓库根有 `package.json`；`main` 指向 `index.mjs`，入口只导出默认 async 函数（不导出 helper，helper 在 `src/ego.mjs`，符合“入口的每个导出函数都会被当作插件调用”的规则）。
-- 返回 `{ search: { "ego-lite": { name, keyOptional: true, key: false, execute, read } } }`：符合 [search hook 约定](https://github.com/yetone/magpie/blob/main/docs/subsystems/plugin-tools.md)（`read({url,key,base},ctx)` 返回 text 或 `{title,url,text}`）。`key: false` 让 0.1.8096+ 的设置页不再显示用不上的密钥输入，`keyOptional: true` 保留给旧版。
-- `magpie.name` 一行 ≤80 字节；`magpie.summary` 的 en/zh 各一行 ≤300 字节。
-- 无运行时依赖、无 install script；Magpie 用自带 Bun 加载。
-- GitHub 仓库话题含 `magpie-plugin`；`LICENSE` 为 MIT，`repository` 与 npm 包元数据一致。
-- 不写死任何本机路径：`ego-browser` 从 `EGO_BROWSER_BIN`、`PATH` 和 `$HOME/.local/bin` 查；Windows 可在 `EGO_BROWSER_BIN` 里放 `ego-browser.exe` 的完整路径。
-
-## 实测页面
-
-`EGO_E2E=1` 的测试除了百度百科回归，还真实读取了：example.com、Python.org、RFC 9110 长文（>10 万字符）、Hacker News、httpbin（无 title 页面）、百度首页、MDN `Document.title`、GitHub 仓库页，以及一个本地 JavaScript 渲染 fixture。共 10 项通过。
-
-## 开发
-
-```sh
-node --test test/hook.test.mjs test/ego.test.mjs test/package.test.mjs   # 单元与规范测试
-EGO_E2E=1 node --test test/live.test.mjs                                 # 需正在运行的 ego(lite)
-```
+开发、实测与发布流程见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
 ## License
 
