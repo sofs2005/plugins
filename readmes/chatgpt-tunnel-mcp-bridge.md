@@ -13,11 +13,11 @@ ChatGPT ──(OpenAI tunnel)── tunnel-client ──┬── stdio ── b
                           index.mjs（magpie Bun 插件宿主）                 ▲
                                   │                           可选 PRMD / OAuth challenge
                   magpie.options ←── page/index.html（_magpie/bridge.js）
-                                  │                          discoveredServers（自动发现缓存）
-                  magpie.page.service → 本地控制台（状态 / 启停 / 日志 / 服务器 / 工具）
+                                  │                          discoveredServers / bridgeStatus（自动发现与实时连接状态）
+                  magpie.page.service → 后台探测与启停（无额外控制页）
 ```
 
-- 插件入口 `index.mjs` 在 magpie 的 Bun 插件宿主中运行，启动 `127.0.0.1:<port>` 控制台（`magpie.page.service`）。
+- 插件入口 `index.mjs` 在 magpie 的 Bun 插件宿主中运行，后台每 5 秒探测 hub 并通过 `magpie.options` 向侧边栏发布状态（`magpie.page.service` 仅保留 loopback 存活监听，不提供任何控制页）。
 - 启动隧道时自动写 `tunnel-client` profile：默认 `sample_mcp_stdio_local` + `--mcp-command` 指向 `bridge.mjs`；启用 OAuth 时切到 HTTP 主通道（`sample_mcp_with_dcr`）。
 - `bridge.mjs` 是零依赖 stdio MCP server，转发 `tools/list` / `tools/call` 到 magpie hub，保留原始 schema、工具结果与图片内容；支持 `2025-03-26` 协议握手、`Mcp-Session-Id`、`text/event-stream`、工具缓存与断线重连。
 - **自动发现**：hub 地址从 `~/.config/magpie/gateway.json` 读取；`initialize.instructions` 给出 magpie「资料库 → MCP」中全部服务器名与简介，`tools/list` 的 `<server>__<tool>` 命名用于统计工具数与按服务器筛选。因为 `bridge.mjs` 在本机调用 hub（`HubVisitor.Away = false`），magpie 不会裁剪任何服务器，**不需要网关密钥**。
@@ -27,7 +27,7 @@ ChatGPT ──(OpenAI tunnel)── tunnel-client ──┬── stdio ── b
 
 **已发布**：
 
-- npm：`chatgpt-tunnel-mcp-bridge@0.3.1`（`latest`），`https://www.npmjs.com/package/chatgpt-tunnel-mcp-bridge`
+- npm：`chatgpt-tunnel-mcp-bridge@0.5.2`（`latest`），`https://www.npmjs.com/package/chatgpt-tunnel-mcp-bridge`
 - GitHub：`https://github.com/lin-qingying/chatgpt-tunnel-mcp-bridge`（已打 `magpie-plugin` topic）
 - 分享链接：`https://usemagpie.ai/p/github/lin-qingying/chatgpt-tunnel-mcp-bridge`、`https://usemagpie.ai/p/chatgpt-tunnel-mcp-bridge`
 
@@ -51,13 +51,15 @@ GitHub Release 只在需要按固定 tag（`github:owner/repo#vX.Y.Z`）分发�
 
 | 字段 | 必填 | 说明 |
 |---|---|---|
-| `tunnelId` | 是 | `tunnel_xxx`，platform.openai.com → Settings → Organization → Tunnels |
-| `openaiApiKey` | 是 | Runtime API key，启动隧道时作为 `CONTROL_PLANE_API_KEY` 注入；需 Tunnels Read + Use 权限 |
+| `tunnelId` | 是 | `tunnel_xxx`，在 [Tunnels 管理页](https://platform.openai.com/settings/organization/tunnels)创建 |
+| `openaiApiKey` | 是 | 在 [Runtime API keys](https://platform.openai.com/settings/organization/api-keys) 创建，需 Tunnels Read + Use 权限；启动时作为 `CONTROL_PLANE_API_KEY` 注入 |
 | `selectedServers` | 否 | 勾选要暴露的 magpie MCP 服务器名；留空 = 全部自动暴露 |
-| `discoveredServers` | 只读 | 控制服务从 hub 自动发现的服务器清单缓存（名称/简介/工具数），供侧边栏页面展示，勿手工编辑 |
+| `discoveredServers` | 只读 | 后台服务从 hub 自动发现的服务器清单缓存（名称/简介/工具数），供侧边栏页面展示，勿手工编辑 |
+| `bridgeStatus` / `bridgeProbeNonce` | 只读 | 后台服务每 5 秒探测并写入的连接状态（hub 连通性、服务器/工具数、隧道运行状态、客户端就绪、检测时间）；侧边栏「重新检测」通过 nonce 触发即时探测 |
+| `bridgeControlAction` / `bridgeControlNonce` / `bridgeControlResult` | 只读 | 侧边栏「启动隧道 / 停止隧道」经选项 nonce 通知后台服务执行，并回写执行结果；沙盒页面无需 fetch |
 | `onDemand` | 否 | 追加 `?tools=on-demand`，工具多时按需发现 |
 | `autoStart` | 否 | 插件加载时自动启动隧道 |
-| `port` | 否 | 控制服务端口，默认 `3430` |
+| `port` | 否 | 插件后台服务端口，默认 `3430` |
 | `clientPath` | 否 | 指定 `tunnel-client` 路径；留空自动发现或下载 |
 | `runtimePath` | 否 | 运行 `bridge.mjs` 的 `node`/`bun` 路径；留空自动发现（magpie 的 `process.execPath` 是 `magpie.exe`，不能用来执行脚本） |
 | `profile` / `controlPlaneBaseUrl` | 否 | `magpie-tunnel` / `https://api.openai.com` |
@@ -65,48 +67,53 @@ GitHub Release 只在需要按固定 tag（`github:owner/repo#vX.Y.Z`）分发�
 | `httpMcpPort` | 否 | HTTP 模式本地 MCP 监听端口，默认 `3431`（仅 `127.0.0.1`） |
 | `oauthEnabled` | 否 | 启用 OAuth 发现 / PRMD 元数据，默认 `false` |
 | `oauthDiscovery` | 否 | `auto` / `disabled`，透传 `MCP_OAUTH_DISCOVERY` |
-| `oauthAuthorizationServer` | OAuth 时填 | PRMD 的 `authorization_servers[0]`；填了才发布 `/mcp/magpie` 风格的 PRMD 与 `WWW-Authenticate` challenge |
-| `oauthResource` | 否 | PRMD 的 `resource`，留空用本地 HTTP MCP URL |
+| `oauthResource` | 否 | PRMD `resource` 与 JWT `aud` 的稳定 HTTPS 标识，默认 `https://mcp.magpie.local/chatgpt-tunnel-mcp-bridge` |
+| `oauthTokenSecret` | 否 | HS256 签名密钥（≥16 字符）；留空自动生成并持久化到 `~/.config/magpie/chatgpt-tunnel-mcp-bridge/oauth-token-secret` |
+| `oauthAccessTokenTtl` | 否 | Access token 有效期（秒，60–86400），默认 `3600` |
 | `oauthTrustedOrigins` | 否 | 额外信任的 OAuth 发现来源，透传 `MCP_OAUTH_TRUSTED_ORIGINS`（换行分隔） |
 | `oauthForwardOrigins` | 否 | 允许 Harpoon 转发的 HTTPS OAuth 来源，透传 `HARPOON_OAUTH_FORWARD_ORIGINS` |
 | `forwardRequestId` | 否 | `mcp` / `mcp,harpoon,oauth` / `none`，透传 `FORWARD_REQUEST_ID` |
 
-侧边栏配置页直接显示自动发现的 MCP 服务器清单，勾选要暴露的服务器后点 **保存**；勾选变更会在工具缓存过期后自动生效，无需重启隧道。点击 **打开隧道控制台** → **启动隧道**，随后在 ChatGPT → Settings → Connectors 中启用该隧道。控制台同时提供停止、诊断（`doctor`）、日志、服务器清单与当前暴露工具清单。
+侧边栏配置页顶部显示实时**连接状态**（magpie hub 已连接/失败+原因、ChatGPT 隧道运行中/未启动、服务器与工具数、检测时间），支持「重新检测」；服务器清单与连接状态每 3～5 秒自动刷新。填写 Tunnel ID 与 OpenAI Runtime API Key 后直接拨动「连接状态」右侧的 **启动隧道** 开关（自动保存配置）。勾选要暴露的服务器后点 **保存**，变更会在工具缓存过期后自动生效，无需重启隧道。启动时先做表单校验（`tunnelId` 格式、`openaiApiKey` 必填、端口范围、HTTP 模式端口冲突、OAuth 授权服务器 HTTPS URL），不合格时字段下标红并阻止启动；后端消费启动 nonce 前复核同一规则。错误与诊断信息直接显示在侧边栏「连接状态」卡片下，最近 30 行 tunnel-client 输出在侧边栏「隧道日志」折叠区内查看，均不会打开额外页面。
 
 高级覆盖（一般无需设置）：环境变量 `MAGPIE_TUNNEL_HUB`、`MAGPIE_TUNNEL_SERVERS`、`MAGPIE_TUNNEL_PREFIX`、`MAGPIE_TUNNEL_ALLOW`、`MAGPIE_TUNNEL_DENY`、`MAGPIE_GATEWAY_KEY`。
 
-密钥保存在 magpie `plugins.json` 中本插件条目的 `options` 内（与社区 `notify` 插件的 webhook token 同样的机制）；控制台页面只回显末 4 位，且仅监听 `127.0.0.1` 并校验 Host/Origin。不要把含密钥的配置分享给他人。
+密钥保存在 magpie `plugins.json` 中本插件条目的 `options` 内（与社区 `notify` 插件的 webhook token 同样的机制）；侧边栏默认隐藏密钥，后台仅监听 `127.0.0.1` 并校验 Host。不要把含密钥的配置分享给他人。
 
-## 可选 OAuth（ChatGPT MCP 连接器）
+## 可选 OAuth 认证（ChatGPT 访问隧道）
 
-ChatGPT 的 MCP 连接器 OAuth（PRMD → DCR → 浏览器授权 → token 交换）依赖 **Streamable HTTP 主 MCP 通道**；官方 `tunnel-client` 对 stdio 通道明确跳过 HTTP OAuth discovery，也不传递带签名的逐请求 OAuth 身份。因此：
+ChatGPT 经 OpenAI tunnel/Harpoon 访问 MCP 时的 OAuth 2.1 流程：`401 WWW-Authenticate` → PRMD（`resource` + `authorization_servers[0]`）→ 动态客户端注册（DCR）→ 浏览器授权 → authorization code 换 Bearer token → 后续 MCP 请求带 `Authorization: Bearer ...`（`tunnel-client` 只转发到配置的 MCP origin）。stdio 不携带 HTTP header，OAuth 在 stdio 下不可能生效；**MCP server 必须自己验证 token**，tunnel 的 origin 检查不验签。
 
-- 默认 `mcpMode: "stdio"`：无需 OAuth，本机直连 magpie hub，无网关密钥。
-- 需要 ChatGPT 配置界面走 OAuth 时，设 `mcpMode: "http"` + `oauthEnabled: true` + `oauthAuthorizationServer: "https://<your-idp>"`：插件在本机起 `http-mcp.mjs`，暴露 `/.well-known/oauth-protected-resource/mcp` 与 `401 WWW-Authenticate: Bearer resource_metadata=...`，隧道改用 `sample_mcp_with_dcr`；`oauthTrustedOrigins` / `oauthForwardOrigins` / `forwardRequestId` 透传给 `tunnel-client`。
-- 授权服务器（`/.well-known/oauth-authorization-server`、DCR/token 端点）必须由你配置的外部 IdP 提供，本插件不伪造授权端点；到 magpie hub 的上游调用仍为本机无密钥请求。
+插件内置单用户 OAuth 2.1 授权服务器，无需外部 IdP：
 
-详见 [tunnel-client OAuth 文档](https://github.com/openai/tunnel-client/blob/main/docs/configuration.md#oauth-discovery-mode)。
+- 侧边栏勾选 `oauthEnabled` 时自动切到 `mcpMode: "http"`，无需填写授权服务器地址。
+- 本机提供 `/.well-known/oauth-protected-resource(/mcp)`、`/.well-known/oauth-authorization-server`、`/register`（DCR）、`/authorize`（PKCE S256）、`/token`、`/revoke`。
+- 签发 HS256 JWT（`iss` 为本机 HTTP origin、`aud` 为 `oauthResource`），每个 `/mcp` 请求校验签名、issuer、audience、过期与撤销状态；未授权返回 401 + `WWW-Authenticate: Bearer resource_metadata=...`。
+- 自动注入 `MCP_OAUTH_DISCOVERY=auto` 与 `HARPOON_ALLOW_PLAINTEXT_HTTP=true`（本地明文 HTTP 的 OAuth 发现所需），profile 切到 `sample_mcp_with_dcr`。
+- `authorization_endpoint` 不由 OAuth shim 重写，需在运行 magpie 的本机浏览器中完成授权；到 magpie hub 的上游调用仍为本机无密钥请求。
+
+详见 [tunnel-client OAuth 文档](https://github.com/openai/tunnel-client/blob/main/docs/configuration.md#oauth-discovery-mode) 与 [OAuth-protected MCP 架构](https://github.com/openai/tunnel-client/blob/main/docs/architecture.md#oauth-protected-mcp)。
 
 ## 仓库结构
 
 ```
-index.mjs              magpie 插件入口（OpenCode v1 工具钩子 + 启动控制服务）
+index.mjs              magpie 插件入口（启动后台服务与自动启动隧道）
 bridge.mjs             tunnel-client 启动的 stdio MCP 桥接命令
 src/config.mjs         plugins.json 选项读写、hub 地址发现、--mcp-command 构造
 src/hub-client.mjs     Streamable HTTP MCP 客户端与 magpie MCP 服务器自动发现
 src/stdio-server.mjs   stdio MCP server，按服务器筛选工具与透传
-src/http-mcp.mjs       可选 HTTP MCP 通道，PRMD / OAuth challenge
+src/http-mcp.mjs       可选 HTTP MCP 通道，PRMD / 401 challenge / Bearer 校验
+src/oauth-server.mjs   内置 OAuth 2.1 授权服务器（DCR / PKCE / JWT / revoke）
 src/tunnel.mjs         tunnel-client 下载、init/doctor/run/stop、OAuth 透传、日志
-src/service.mjs        Bun.serve 控制服务 API
-src/ui.mjs             控制台 HTML
+src/service.mjs        后台 hub 探测与选项 nonce 启停（无控制页）
 page/index.html        magpie 侧边栏配置页（_magpie/bridge.js + magpie.options）
-page/app.js            经典脚本，读写插件选项并跳转控制台
+page/app.js            经典脚本，读写插件选项、通过 nonce 启停隧道
 tests/bridge.test.mjs  单元与集成测试
 ```
 
 ## 本地验证
 
 ```bash
-npm test                 # 12/12：SSE 解析、自动发现、服务器筛选、OAuth env/PRMD、服务 API、stdio/HTTP 全链路
+npm test                 # 17/17：SSE 解析、自动发现、启动表单校验、隧道日志、连接状态发布、服务器筛选、内置 OAuth 2.1 全流程、无控制页、stdio/HTTP 全链路
 node bridge.mjs check    # 连通本机 magpie hub 并列出自动发现的服务器与工具数
 ```
